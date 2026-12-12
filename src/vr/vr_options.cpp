@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
@@ -337,7 +338,10 @@ void ApplyShown(const char* why) {
     std::string hidden, shown;
     for (auto& r : T.rows) {
         if (!Alive(r.holder)) continue;
-        const int show = vr_menu::Shown(rows[static_cast<size_t>(r.row)], &Current) ? 1 : 0;
+        const auto& model = rows[static_cast<size_t>(r.row)];
+        // Rows for the other way of playing are never shown (mouse and
+        // keyboard has no hands, body or sticks to set).
+        const int show = vr_menu::ForStyle(model, play_mode::Keyboard()) && vr_menu::Shown(model, &Current) ? 1 : 0;
         if (show == r.shown) continue;
         ue::Call v(r.holder.obj, "SetVisibility");
         v.Set("InVisibility", show ? kVisible : kCollapsed);

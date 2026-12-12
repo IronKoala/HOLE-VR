@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
@@ -177,7 +178,7 @@ struct Settings {
 } S;
 
 void LoadSettings() {
-    S.enabled = config::GetBool("touch_interact", true);
+    S.enabled = config::GetBool("touch_interact", true) && play_mode::MotionControls();
     S.loot = config::GetBool("touch_interact_loot", true);
     S.containers = config::GetBool("touch_interact_containers", true);
     S.doors = config::GetBool("touch_interact_doors", true);

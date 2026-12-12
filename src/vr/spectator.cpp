@@ -8,6 +8,7 @@
 #include <string>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/perf.h"
 #include "vr/openxr.h"
@@ -244,7 +245,7 @@ void EyeCenter(int eye, float* u, float* v) {
 
 void Draw(ID3D12CommandQueue* queue, ID3D12Resource* back_buffer) {
     if (!queue || !back_buffer || g_failed) return;
-    if (!config::GetBool("vr_enabled", true)) return;
+    if (!play_mode::Vr()) return;
     const std::string text = config::GetString("monitor_view", "right");
     const View view = ParseView(text.c_str(), View::kRightEye);
     if (!g_logged_once || view != g_logged_view) {

@@ -39,14 +39,29 @@ const std::vector<Row>& Rows() {
     // 2026-11-06: useful before 6DoF aiming, not now): it only chose which
     // eye the rifle's shoulder lock lines the sights up with. The ini key
     // still works (right eye unless set), for a later left-handed mode.
+    constexpr PlayStyle M = PlayStyle::kMotion, KB = PlayStyle::kKeyboard;
     static const std::vector<Row> rows = {
+        // Owner 2026-12-12: play flat, VR with mouse and keyboard, or VR with
+        // motion controls (core/play_mode.h). Read once as the game starts.
+        {"Controls", K::kChoice,
+         {{"Motion controllers", {{"vr_control_style", "motion"}}},
+          {"Mouse and keyboard", {{"vr_control_style", "keyboard"}}}}, 0,
+         "Takes effect the next time the game starts. Mouse and keyboard plays the flat game in the headset. "
+         "Flat: start without SteamVR."},
+        {"Mouse tilts view", K::kChoice,
+         {{"Yes", {{"keyboard_view_pitch", "mouse"}}}, {"No, level horizon", {{"keyboard_view_pitch", "level"}}}}, 0,
+         "Yes: moving the mouse up and down tilts your view, as on a flat screen. No: only your aim and the "
+         "crosshair move.",
+         nullptr, 0, KB},
         {"Moving", K::kChoice,
          {{"Walk", {{"locomotion", "smooth"}}}, {"Teleport", {{"locomotion", "teleport"}}}}, 0,
-         "Walk: the stick moves you. Teleport: the stick aims an arc; let go and you move to where it lands."},
+         "Walk: the stick moves you. Teleport: the stick aims an arc; let go and you move to where it lands.",
+         nullptr, 0, M},
         {"Turn style", K::kChoice,
          {{"Smooth", {{"turn_mode", "1"}}}, {"Snap", {{"turn_mode", "0"}}}, {"Off", {{"turn_mode", "2"}}}}, 0,
          "How the turn stick turns you: smoothly while held, one snap per flick, or not at all (you turn with "
-         "your body)."},
+         "your body).",
+         nullptr, 0, M},
         {"Turn speed",
          K::kChoice,
          {{"60 deg/s", {{"smooth_turn_speed", "60"}}},
@@ -54,7 +69,7 @@ const std::vector<Row>& Rows() {
           {"120 deg/s", {{"smooth_turn_speed", "120"}}},
           {"180 deg/s", {{"smooth_turn_speed", "180"}}},
           {"240 deg/s", {{"smooth_turn_speed", "240"}}}},
-         1, "How fast you turn while you push the turn stick to the side.", "Turn style", kSmooth},
+         1, "How fast you turn while you push the turn stick to the side.", "Turn style", kSmooth, M},
         {"Turn speed",
          K::kChoice,
          {{"15 deg a flick", {{"snap_turn_degrees", "15"}}},
@@ -62,22 +77,24 @@ const std::vector<Row>& Rows() {
           {"45 deg a flick", {{"snap_turn_degrees", "45"}}},
           {"60 deg a flick", {{"snap_turn_degrees", "60"}}},
           {"90 deg a flick", {{"snap_turn_degrees", "90"}}}},
-         1, "How far one flick of the turn stick turns you.", "Turn style", kSnap},
+         1, "How far one flick of the turn stick turns you.", "Turn style", kSnap, M},
         {"Move stick", K::kChoice,
          {{"Left", {{"move_stick", "left"}}}, {"Right", {{"move_stick", "right"}}}}, 0,
-         "Which hand's stick moves you. The other stick turns, jumps and crouches."},
+         "Which hand's stick moves you. The other stick turns, jumps and crouches.",
+         nullptr, 0, M},
         {"Move toward",
          K::kChoice,
          {{"Where you look", {{"move_direction", "0"}}}, {"Stick hand", {{"move_direction", "1"}}}},
          0, "Pushing the stick forward walks the way your head faces, or the way the moving hand points.",
-         "Moving", kWalk},
+         "Moving", kWalk, M},
         {"Vignette moving",
          K::kChoice,
          {{"Off", {{"comfort_vignette_move", "0"}}},
           {"Light", {{"comfort_vignette_move", "0.35"}}},
           {"Medium", {{"comfort_vignette_move", "0.6"}}},
           {"Strong", {{"comfort_vignette_move", "0.85"}}}},
-         0, "Darkens the edges of your view while you move or fall, to ease motion sickness."},
+         0, "Darkens the edges of your view while you move or fall, to ease motion sickness.",
+         nullptr, 0, M},
         {"Vignette turning",
          K::kChoice,
          {{"Off", {{"comfort_vignette_turn", "0"}}},
@@ -85,7 +102,7 @@ const std::vector<Row>& Rows() {
           {"Medium", {{"comfort_vignette_turn", "0.6"}}},
           {"Strong", {{"comfort_vignette_turn", "0.85"}}}},
          0, "Darkens the edges of your view while the stick turns you smoothly, to ease motion sickness.",
-         "Turn style", kSmooth},
+         "Turn style", kSmooth, M},
         // One row for what were "Head in a wall" (on/off) and "Wall fade
         // starts" (how far): the distance only mattered with the fade on.
         // On/off comes first so it outweighs the distance; among the
@@ -109,9 +126,9 @@ const std::vector<Row>& Rows() {
          "Character: eyes at the character's height. Your own: your real height. Seated: like Character, for "
          "sitting down."},
         {"Real crouch", K::kChoice, {{"On", {{"physical_crouch", "1"}}}, {"Off", {{"physical_crouch", "0"}}}}, 0,
-         "Crouch for real and your character crouches too.", "Height", kStanding},
+         "Crouch for real and your character crouches too.", "Height", kStanding, M},
         {"Hop to jump", K::kChoice, {{"Off", {{"physical_jump", "0"}}}, {"On", {{"physical_jump", "1"}}}}, 0,
-         "A quick real hop makes your character jump. Jumping on the stick always works.", "Height", kStanding},
+         "A quick real hop makes your character jump. Jumping on the stick always works.", "Height", kStanding, M},
         {"World size",
          K::kChoice,
          {{"80%", {{"world_scale", "0.8"}}},
@@ -121,25 +138,27 @@ const std::vector<Row>& Rows() {
           {"120%", {{"world_scale", "1.2"}}}},
          2, "How big the world looks around you. Above 100% it looks bigger, so you feel smaller."},
         {"Roomscale", K::kChoice, {{"On", {{"room_scale_follow", "1"}}}, {"Off", {{"room_scale_follow", "0"}}}}, 0,
-         "Walking around your real room moves your character with you. Walls still stop it."},
+         "Walking around your real room moves your character with you. Walls still stop it.",
+         nullptr, 0, M},
         {"Grip", K::kChoice, {{"Hold", {{"grip_toggle", "0"}}}, {"Toggle", {{"grip_toggle", "1"}}}}, 0,
-         "Hold: keep squeezing grip to keep holding. Toggle: squeeze once to take a gun or mag, again to let go."},
+         "Hold: keep squeezing grip to keep holding. Toggle: squeeze once to take a gun or mag, again to let go.",
+         nullptr, 0, M},
         {"Aim smoothing",
          K::kChoice,
          {{"Off", {{"aim_smoothing", "0"}}},
           {"Light", {{"aim_smoothing", "0.33"}}},
           {"Medium", {{"aim_smoothing", "0.66"}}},
           {"Strong", {{"aim_smoothing", "1"}}}},
-         0, "Takes small shakes out of the gun hand. Quick swings are never slowed."},
+         0, "Takes small shakes out of the gun hand. Quick swings are never slowed.",
+         nullptr, 0, M},
         {"Rifle stock", K::kChoice,
          {{"On", {{"rifle_virtual_stock", "1"}}}, {"Off", {{"rifle_virtual_stock", "0"}}}}, 0,
-         "Bring the rifle's butt to your shoulder and it locks there like a real stock, for a steadier aim."},
+         "Bring the rifle's butt to your shoulder and it locks there like a real stock, for a steadier aim.",
+         nullptr, 0, M},
         {"Gun stops at walls", K::kChoice,
          {{"On", {{"gun_wall_collision", "1"}}}, {"Off", {{"gun_wall_collision", "0"}}}}, 0,
-         "The gun in your hand stops at walls and tables instead of going through them."},
-        {"Hands stop at walls", K::kChoice,
-         {{"On", {{"hand_wall_collision", "1"}}}, {"Off", {{"hand_wall_collision", "0"}}}}, 0,
-         "Empty hands stop at walls and tables, and their fingers give way against them."},
+         "The gun in your hand stops at walls and tables instead of going through them.",
+         nullptr, 0, M},
         // Gun kick by gun and grip (owner 2026-11-07: "when the AR is being
         // one handed i want the recoil at heavy, when its two handed set to
         // strong. when the pistol is being one handed, stronger, when the gun
@@ -150,15 +169,20 @@ const std::vector<Row>& Rows() {
         // remove them in the first place, we still have two more guns to
         // test"): the shotgun and sniper rifle.
         {"Gun kick", K::kChoice, KickChoices("gun_recoil_kick"), 2,
-         "How hard each shot kicks guns without their own rows below (shotgun, sniper rifle). Extreme is 4x Strong."},
+         "How hard each shot kicks guns without their own rows below (shotgun, sniper rifle). Extreme is 4x Strong.",
+         nullptr, 0, M},
         {"Pistol kick, one hand", K::kChoice, KickChoices("gun_kick_pistol_one_hand"), 4,
-         "How hard each shot kicks the pistol in one hand. Extreme is 4x Strong."},
+         "How hard each shot kicks the pistol in one hand. Extreme is 4x Strong.",
+         nullptr, 0, M},
         {"Pistol kick, two hands", K::kChoice, KickChoices("gun_kick_pistol_two_hands"), 2,
-         "How hard each shot kicks the pistol while your other hand touches the gun hand."},
+         "How hard each shot kicks the pistol while your other hand touches the gun hand.",
+         nullptr, 0, M},
         {"Rifle kick, one hand", K::kChoice, KickChoices("gun_kick_rifle_one_hand"), 5,
-         "How hard each shot kicks the rifle with no hand on its front."},
+         "How hard each shot kicks the rifle with no hand on its front.",
+         nullptr, 0, M},
         {"Rifle kick, two hands", K::kChoice, KickChoices("gun_kick_rifle_two_hands"), 3,
-         "How hard each shot kicks the rifle while your other hand holds its front."},
+         "How hard each shot kicks the rifle while your other hand holds its front.",
+         nullptr, 0, M},
         {"Monitor shows",
          K::kChoice,
          {{"Right eye", {{"monitor_view", "right"}}},
@@ -166,11 +190,14 @@ const std::vector<Row>& Rows() {
           {"Both eyes", {{"monitor_view", "both"}}}},
          0, "What the game window on your monitor shows, for recording: one eye as a normal picture, or both."},
         {"Calibrate body", K::kMeasureArms, {{"click, then close menu", {}}}, 0,
-         "Measures your height and arms so the body fits you. Click, close the menu, then follow the steps."},
+         "Measures your height and arms so the body fits you. Click, close the menu, then follow the steps.",
+         nullptr, 0, M},
         {"Edit hand grips", K::kGripEditor, {{"click, then close menu", {}}, {"open, click to close", {}}}, 0,
-         "Opens the editor where you set how each hand holds each item, once the menu closes."},
+         "Opens the editor where you set how each hand holds each item, once the menu closes.",
+         nullptr, 0, M},
         {"Move holsters", K::kMoveHolsters, {{"click, then close menu", {}}}, 0,
-         "Close the menu, then hold each item where you want its holster until the 5 buzzes end."},
+         "Close the menu, then hold each item where you want its holster until the 5 buzzes end.",
+         nullptr, 0, M},
     };
     return rows;
 }
@@ -229,6 +256,10 @@ std::string RowText(const Row& row, int choice) {
     if (row.choices.empty()) return row.label;
     if (choice < 0 || choice >= static_cast<int>(row.choices.size())) choice = 0;
     return std::string(row.label) + ": " + row.choices[static_cast<size_t>(choice)].text;
+}
+
+bool ForStyle(const Row& row, bool keyboard) {
+    return row.style == PlayStyle::kBoth || (row.style == PlayStyle::kKeyboard) == keyboard;
 }
 
 bool Shown(const Row& row, const Getter& get) {

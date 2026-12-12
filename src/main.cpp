@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
+#include "core/play_mode.h"
 #include "core/gpu_share.h"
 #include "core/process_metrics.h"
 #include "core/sampler.h"
@@ -117,15 +118,16 @@ void StartVr() {
 
 // Bytecode listings (dump/script/<Class>.txt) of the game's Blueprints whose
 // path contains one of the comma-separated dump_script_classes words: the
-// weapons, their parts, the workbench, the player, the save data and the
-// hub's drink machine. Empty
+// weapons, their parts, the workbench, the player, the save data, the
+// hub's drink machine and the footstep (teleport landings play it). Empty
 // turns it off.
 void DumpScripts(const std::wstring& mod_dir) {
     using namespace holevr;
     const std::string list = config::GetString(
         "dump_script_classes",
         "/Game/Weapons/,BP_Player,BPC_WeaponManager,LCBP_Weapon,UIM_WeaponCustom,BPC_WeaponCustom,"
-        "BP_GameInstance,SGO_SaveData,UIP_WeaponModel,BPC_InventoryManager,LCBP_SkillUpgrade");
+        "BP_GameInstance,SGO_SaveData,UIP_WeaponModel,BPC_InventoryManager,LCBP_SkillUpgrade,"
+        "AnimNotifys/Footstep_AnimNotify");
     std::vector<std::string> filters;
     size_t start = 0;
     while (start <= list.size()) {
@@ -165,7 +167,7 @@ DWORD WINAPI InitThread(LPVOID) {
 
     log::Info("Press Ctrl+F9 in game to write a fresh dump (after loading a level, "
               "so weapon and player classes are included)");
-    if (config::GetBool("vr_enabled", true)) {
+    if (play_mode::Vr()) {
         if (HANDLE t = CreateThread(nullptr, 0, [](LPVOID) -> DWORD { StartVr(); return 0; }, nullptr, 0, nullptr))
             CloseHandle(t);
     }
@@ -243,7 +245,8 @@ DWORD WINAPI InitThread(LPVOID) {
         bool pair = ctrl && (GetAsyncKeyState(VK_F11) & 0x8000);
         if (pair && !pair_was_down) vr::xr::RequestPairedCapture("manual");
         pair_was_down = pair;
-        if (hooks && cycle_aa && !aa_was_down) vr::cvars::CycleAntiAliasing();
+        // Mouse-and-keyboard VR leaves anti-aliasing to the game.
+        if (hooks && cycle_aa && !aa_was_down && play_mode::MotionControls()) vr::cvars::CycleAntiAliasing();
         aa_was_down = cycle_aa;
         if (dump && !dump_was_down) {
             log::Info("Ctrl+F9: dumping (%d live objects)", ue::objects::Count());
@@ -284,13 +287,20 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
             holevr::log::Init(g_mod_dir);
             holevr::log::Info("HOLE VR %s starting", kVersion);
             holevr::log::Info("build: %s (compiled %s %s)", HOLEVR_BUILD_ID, __DATE__, __TIME__);
+            holevr::config::Load(g_mod_dir);
+            // Flat: nothing past this point runs. No hooks, no threads, no
+            // settings applied; the game is exactly as without the mod
+            // (core/play_mode.h).
+            if (holevr::play_mode::Init() == holevr::play_mode::Mode::kFlat) {
+                holevr::log::Info("flat game: HOLE VR stays off for this run (start SteamVR before the game for VR)");
+                return TRUE;
+            }
             // Hand poses, holster spots and magazine seats that ship with the
             // mod, for any the player has not saved their own of yet.
             const auto seeded = holevr::builtin_files::SeedMissing(g_mod_dir);
             holevr::log::Info("built-in files (grips, holsters, magazine seats): %d written, %d already there and "
                               "kept, %d failed",
                               seeded.written, seeded.kept, seeded.failed);
-            holevr::config::Load(g_mod_dir);
             holevr::proxy::SetFactoryCallback(&holevr::vr::dxgi_hooks::OnFactoryCreated);
             holevr::vr::stereo::InstallCommandLineHook();
             if (HANDLE t = CreateThread(nullptr, 0, InitThread, nullptr, 0, nullptr)) CloseHandle(t);

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "ue/process_event.h"
 #include "core/perf.h"
@@ -187,6 +188,7 @@ struct WorldMapping {
     double height_drop_m = 0.0;  // fixed_height: real head height above the recentre point, removed from everything
     FVector head_offset_cm;  // midpoint of the eyes from the game camera, world axes, horizontal
     double raise_cm = 0.0;   // SetViewRaiseCm: added to the eyes' (and hands') height
+    FQuat game_rotation;     // the game camera's own full rotation (where the game aims)
 };
 std::atomic<double> g_view_raise_cm{0.0};
 std::mutex g_world_mutex;
@@ -229,6 +231,15 @@ FVector g_view_shift;              // this frame's views: drawn camera - game ca
 // view_follow in hole-vr.ini: how much of the game camera's unforeseen
 // move the views take each frame (view_lead::SettleView). 1 = the game's
 // camera exactly (hands and gun jump when it moves suddenly).
+// Whether the view takes the game camera's pitch (and roll) as well as its
+// yaw. Motion controls: use_game_pitch (off: the headset alone tilts the
+// view). Mouse and keyboard: keyboard_view_pitch, mouse (default, as the flat
+// game) or level.
+bool GamePitch() {
+    if (play_mode::Keyboard()) return config::GetString("keyboard_view_pitch", "mouse") != "level";
+    return config::GetBool("use_game_pitch", false);
+}
+
 double ViewFollow() { return std::clamp(static_cast<double>(config::GetFloat("view_follow", 0.15f)), 0.05, 1.0); }
 
 // The lead stopped or started again (view_lead::LeadTrust). View thread,
@@ -499,6 +510,21 @@ void HookCalcOffset(void* self, int32_t view_index, FRotator* rotation, float en
         g_origin_m = XrToUePosition((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f, 1.0);
         const XrQuaternionf& q = views[0].pose.orientation;
         g_origin_yaw = YawOf(XrToUeQuat(q.x, q.y, q.z, q.w));
+        // Mouse-and-keyboard VR: your aiming eye goes where the game's camera
+        // is (instead of the point between your eyes), so the crosshair and
+        // the sights line up for that eye as they do on the flat screen. A
+        // fixed sideways shift of everything: turning your head moves the
+        // view exactly as before.
+        if (play_mode::Keyboard() && config::GetBool("keyboard_eye_on_camera", true)) {
+            const int eye = config::GetInt("dominant_eye_right", 1) != 0 ? 1 : 0;
+            const XrVector3f& e = views[eye].pose.position;
+            const FVector at = XrToUePosition(e.x, e.y, e.z, 1.0);
+            const double shift_cm = std::hypot(at.X - g_origin_m.X, at.Y - g_origin_m.Y) * 100.0;
+            g_origin_m.X = at.X;
+            g_origin_m.Y = at.Y;
+            log::Info("stereo: your %s eye is on the game camera (%.1f cm from the middle of your eyes)",
+                      eye == 1 ? "right" : "left", shift_cm);
+        }
         log::Info("stereo: recentered (yaw %.1f)", g_origin_yaw);
     }
     const bool standing_requested = g_standing_apply.exchange(false);
@@ -549,8 +575,11 @@ void HookCalcOffset(void* self, int32_t view_index, FRotator* rotation, float en
     local_p.Z += raise_cm;
 
     // The game keeps steering yaw (mouse/stick turning); the headset owns
-    // pitch and roll so the horizon never moves on its own.
-    FQuat base = config::GetBool("use_game_pitch", false) ? ToQuat(*rotation) : YawOnly(rotation->Yaw);
+    // pitch and roll so the horizon never moves on its own. Mouse-and-keyboard
+    // VR plays like the flat game: the mouse also tilts the view, unless
+    // keyboard_view_pitch=level (the mouse then only moves the aim and the
+    // crosshair, the horizon stays level).
+    FQuat base = GamePitch() ? ToQuat(*rotation) : YawOnly(rotation->Yaw);
     if (view_index == 0) {
         std::lock_guard<std::mutex> lock(g_world_mutex);
         const XrVector3f& a = views[0].pose.position;
@@ -560,7 +589,7 @@ void HookCalcOffset(void* self, int32_t view_index, FRotator* rotation, float en
         head_offset.Z = 0;
         const FVector drawn_cam = *location + g_view_shift;
         g_world = {true, drawn_cam, base, FQuat{recenter.X, recenter.Y, recenter.Z, recenter.W}, g_origin_m,
-                   world_to_meters, height_drop_m, head_offset, raise_cm};
+                   world_to_meters, height_drop_m, head_offset, raise_cm, ToQuat(*rotation)};
         // The held gun as this picture's eyes see it (eye-yaw axes), for the
         // shake line in the log. g_anchor_view is this frame's tick end.
         FVector eye_local = recenter.Rotate(head_p - g_origin_m) * world_to_meters;
@@ -749,7 +778,7 @@ bool HookNeedRealloc(void* self, const void* viewport) {
 }  // namespace
 
 void InstallCommandLineHook() {
-    if (!config::GetBool("vr_enabled", true)) return;
+    if (!play_mode::Vr()) return;
     std::wstring original = GetCommandLineW();
     if (original.find(L"-emulatestereo") != std::wstring::npos) return;
     g_cmdline = original + L" -emulatestereo";
@@ -894,6 +923,34 @@ bool ShiftOriginWorld(const FVector& world_delta_cm) {
     FVector local = g_world.recenter.Inverse().Rotate(g_world.base.Inverse().Rotate(d));
     g_pending_origin_m = g_pending_origin_m + local * (1.0 / g_world.world_to_meters);
     g_pending_world_cm = g_pending_world_cm + d;
+    return true;
+}
+
+bool GameView(FVector* world_cm, FQuat* rotation) {
+    std::lock_guard<std::mutex> lock(g_world_mutex);
+    if (!g_world.valid) return false;
+    if (world_cm) *world_cm = g_world.camera_location;
+    if (rotation) *rotation = g_world.game_rotation;
+    return true;
+}
+
+bool WorldToTracking(const FVector& world_cm, XrVector3f* tracking_m) {
+    WorldMapping m;
+    {
+        std::lock_guard<std::mutex> lock(g_world_mutex);
+        m = g_world;
+    }
+    if (!m.valid || m.world_to_meters <= 0) return false;
+    // TrackingToWorld backwards (without the character's lead: for things
+    // that stand still in the world, such as a menu panel).
+    FVector local_p = m.base.Inverse().Rotate(world_cm - m.camera_location);
+    local_p.Z -= m.raise_cm;
+    local_p.Z += m.height_drop_m * m.world_to_meters;
+    const FVector p = m.recenter.Inverse().Rotate(local_p * (1.0 / m.world_to_meters)) + m.origin_m;
+    // UE (X forward, Y right, Z up, metres here) to OpenXR (X right, Y up, -Z forward).
+    tracking_m->x = static_cast<float>(p.Y);
+    tracking_m->y = static_cast<float>(p.Z);
+    tracking_m->z = static_cast<float>(-p.X);
     return true;
 }
 

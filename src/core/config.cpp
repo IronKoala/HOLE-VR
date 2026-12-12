@@ -39,9 +39,24 @@ const Block kBlocks[] = {
      "\n"
      "; Seconds to wait for the engine to finish starting before giving up.\n"
      "engine_wait_seconds=90\n"},
+    {"play_mode",
+     "\n"
+     "; How to play. auto = VR when SteamVR is already running as the game starts,\n"
+     "; the normal flat game when it isn't. flat = always the flat game: the mod\n"
+     "; then does nothing at all. vr_keyboard = headset view and head tracking,\n"
+     "; played with the game's own mouse, keyboard and gamepad controls.\n"
+     "; vr_motion = VR with motion controllers (hands, body, holsters).\n"
+     "; The launch option -holevr=flat, -holevr=keyboard or -holevr=motion wins\n"
+     "; over this for one run.\n"
+     "play_mode=auto\n"
+     "\n"
+     "; In VR (play_mode=auto): motion = motion controllers, keyboard = mouse and\n"
+     "; keyboard. The VR tab's Controls row sets this; it takes effect the next\n"
+     "; time the game starts.\n"
+     "vr_control_style=motion\n"},
     {"vr_enabled",
      "\n"
-     "; 1 = play in VR (needs SteamVR running), 0 = normal flat game.\n"
+     "; Older switch: 0 = the flat game (same as play_mode=flat).\n"
      "vr_enabled=1\n"
      "\n"
      "; Render resolution relative to what the headset asks for (0.3 - 2.0).\n"
@@ -91,6 +106,21 @@ const Block kBlocks[] = {
      "; aiming eye (the lens keeps its last picture otherwise). always = as the\n"
      "; game does.\n"
      "vr_scope_view=near_eye\n"},
+    {"vr_scope_zoom",
+     "\n"
+     "; How much a gun scope magnifies. The game sizes the lens picture for its\n"
+     "; flat-screen camera, which sits close behind the lens; your eye sits\n"
+     "; further back, the lens looks smaller and the picture zoomed out. The\n"
+     "; picture follows how far your eye is from the lens: eye = magnifies as\n"
+     "; marked (a 2x scope shows things twice as big as beside it); flat = as\n"
+     "; much as the game's flat-screen view does. game = as the game sets it.\n"
+     "vr_scope_zoom=eye\n"},
+    {"vr_audio_listener",
+     "\n"
+     "; Where the game hears from. head = your head, turned as your head is, so\n"
+     "; sounds stay where they are when you look round. game = the game's own\n"
+     "; camera, which turns only with the stick.\n"
+     "vr_audio_listener=head\n"},
     {"vr_anti_aliasing",
      "\n"
      "; --- Anti-aliasing and console variables ---\n"
@@ -142,34 +172,11 @@ const Block kBlocks[] = {
      "; 1 = the log says, per wall or object your hands and gun touch, how far the\n"
      "; game's hit box is from the surface you see (\"wall shapes:\" lines).\n"
      "wall_shape_report=1\n"},
-    {"hand_individual_finger_collision",
-     "\n"
-     "; Empty fingers check each of their three segments against nearby objects.\n"
-     "; Joints bend independently; requires both hand_wall_collision and\n"
-     "; hand_fingers_rest_on_walls.\n"
-     "; 0 = use the older shared wall-plane response.\n"
-     "hand_individual_finger_collision=1\n"
-     "; Maximum collision checks per hand per frame (16-64).\n"
-     "; Lower budgets reduce displayed-pose and fast-motion coverage.\n"
-     "hand_finger_query_budget=32\n"
-     "; Refresh even when your hand is still (5-50 milliseconds).\n"
-     "hand_finger_contact_refresh_ms=50\n"},
     {"hand_thumb_opposition",
      "\n"
      "; Empty thumb turns its pad toward the index finger for a pinch or grip.\n"
      "; Saved weapon grips keep their authored thumb pose.\n"
      "hand_thumb_opposition=1\n"},
-    {"hand_follow_hz",
-     "\n"
-     "; Empty hands follow with bounded spring resistance and slide on surfaces.\n"
-     "; Higher follow rate feels firmer; damping controls settling.\n"
-     "hand_follow_hz=10\n"
-     "hand_follow_damping=1\n"
-     "hand_follow_max_force_n=65\n"
-     "hand_follow_max_speed_cm_s=700\n"
-     "hand_surface_friction=5\n"
-     "; Large persistent separation enters recovery while still respecting walls.\n"
-     "hand_recovery_distance_cm=40\n"},
     {"menu_mode",
      "\n"
      "; --- Menus as panels in the world ---\n"
@@ -373,23 +380,6 @@ const Block kBlocks[] = {
      "gun_right_offset_cm=0\n"
      "; 1 = the gun stops at walls instead of passing through them.\n"
      "gun_wall_collision=1\n"
-     "; 1 = empty hands stop at walls, floors, doors and tables instead of passing\n"
-     "; through them (the controller still grabs and opens things where it really is).\n"
-     "hand_wall_collision=1\n"
-     "; How far past the fist the fingertips feel for a wall (cm, 0 = off).\n"
-     "hand_wall_probe_cm=14\n"
-     "; 1 = fingers of a hand against a wall or table give way on it like physics\n"
-     "; fingers (bend back where their pads press, curl where their backs press)\n"
-     "; instead of going in.\n"
-     "hand_fingers_rest_on_walls=1\n"
-     "; Legacy plane mode: fingertips trail as the hand slides (0 = off,\n"
-     "; 1 = normal, 2 = twice as much).\n"
-     "hand_finger_drag=1\n"
-     "; Legacy plane mode: an empty hand pushed against a wall settles flat on it\n"
-     "; once it touches (the side or back of the hand keeps its angle). It is flat\n"
-     "; once the real hand is this far (cm) past where the drawn hand stopped.\n"
-     "hand_press_flat_on_walls=1\n"
-     "hand_press_flat_push_cm=4\n"
      "; Strength of the gun's kick in your hand when it fires, by gun and grip\n"
      "; (0 = off, 1 = normal, 1.5 strong, 6 = 4x strong). The pistol counts as in\n"
      "; both hands while the other controller is within pistol_both_hands_cm of\n"

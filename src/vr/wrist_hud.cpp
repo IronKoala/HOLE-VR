@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "game/game.h"
@@ -864,7 +865,9 @@ struct WristListener : xr::Listener {
 }  // namespace
 
 void Init() {
-    S.enabled = config::GetBool("wrist_hud", true);
+    // Mouse-and-keyboard VR has no wrist: the game's own HUD floats in view
+    // (vr/world_menu) with every part it has, so nothing is hidden here.
+    S.enabled = config::GetBool("wrist_hud", true) && play_mode::MotionControls();
     S.hand = config::GetString("wrist_hud_hand", "left") == "right" ? input::kRight : input::kLeft;
     S.always = config::GetBool("wrist_hud_always", false);
     S.show_distance_m = config::GetFloat("wrist_hud_show_distance_m", 0.5f);
@@ -874,7 +877,7 @@ void Init() {
     S.offset_back_m = config::GetFloat("hand_hud_offset_back_m", 0.045f);
     S.offset_elbow_m = config::GetFloat("hand_hud_offset_along_m", 0.0f);
     S.ammo = config::GetBool("wrist_hud_ammo", true);
-    S.hide_flat_hud = config::GetBool("hud_hide_flat_parts", true);
+    S.hide_flat_hud = config::GetBool("hud_hide_flat_parts", true) && play_mode::MotionControls();
     S.heartbeat = config::GetBool("low_health_heartbeat", true);
     S.heartbeat_below = config::GetFloat("low_health_below", 0.3f);
     xr::RegisterListener(&g_listener);

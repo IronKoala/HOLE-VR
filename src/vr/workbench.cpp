@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "game/game.h"
@@ -1766,7 +1767,7 @@ bool ClaimsGrip(int hand) {
 void Init() {
     LoadBenchLayout();
     S.study = config::GetBool("workbench_study", true);
-    S.enabled = config::GetBool("workbench_hands", true);
+    S.enabled = config::GetBool("workbench_hands", true) && play_mode::MotionControls();
     S.tables_before_unlock = config::GetBool("workbench_tables_before_unlock", true);
     S.grab_cm = config::GetFloat("workbench_grab_cm", 3.0f);
     S.snap_cm = config::GetFloat("workbench_snap_cm", 5.0f);

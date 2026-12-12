@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
@@ -153,7 +154,7 @@ void MenuTick() {
 }
 void ResultsOpened() {if(g_bound && g_run.Running())Exit("results menu");}
 void InitGame() {
-    g_enabled=config::GetBool("watch_enabled",true);
+    g_enabled=config::GetBool("watch_enabled",true)&&play_mode::MotionControls();
     game::AddTickListener(&OnTick);
     log::Info("watch: %s; local analog time, per-level retained run timer; raised wrist + gaze + fresh right-index tap opens pause",
               g_enabled?"ready":"disabled");
