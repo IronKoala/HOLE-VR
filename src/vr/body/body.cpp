@@ -22,6 +22,7 @@
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
+#include "core/play_mode.h"
 #include "game/game.h"
 #include "ue/call.h"
 #include "ue/names.h"
@@ -125,7 +126,9 @@ struct Settings {
 } S;
 
 void LoadSettings() {
-    S.enabled = config::GetBool("body_ik", true);
+    // The VR body follows the controllers: off in mouse-and-keyboard VR,
+    // where the game animates its own character (core/play_mode.h).
+    S.enabled = config::GetBool("body_ik", true) && play_mode::MotionControls();
     S.turn_threshold = config::GetFloat("body_turn_threshold_deg", 25.f);
     S.turn_toward_hands = std::clamp<double>(config::GetFloat("body_turn_toward_hands", 0.3f), 0.0, 1.0);
     S.max_crouch = config::GetFloat("body_max_crouch_cm", 70.f);
@@ -4166,7 +4169,7 @@ void OnTick(UObject player, float dt_f) {
     // must withdraw the preceding visual pose before a later kick trace.
     controls::ClearKickHips(player);
     const double dt = std::clamp(std::isfinite(dt_f) ? static_cast<double>(dt_f) : 0.0, 0.0, 0.1);
-    PollToggle();
+    if (play_mode::MotionControls()) PollToggle();  // F9 stays the game's own key otherwise
     if (g_calibration_cancel.exchange(false)) EndCalibration("Cancelled.");
     hands::Pose head;
     const bool vr = hands::Head(&head);

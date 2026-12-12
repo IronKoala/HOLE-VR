@@ -39,9 +39,24 @@ const Block kBlocks[] = {
      "\n"
      "; Seconds to wait for the engine to finish starting before giving up.\n"
      "engine_wait_seconds=90\n"},
+    {"play_mode",
+     "\n"
+     "; How to play. auto = VR when SteamVR is already running as the game starts,\n"
+     "; the normal flat game when it isn't. flat = always the flat game: the mod\n"
+     "; then does nothing at all. vr_keyboard = headset view and head tracking,\n"
+     "; played with the game's own mouse, keyboard and gamepad controls.\n"
+     "; vr_motion = VR with motion controllers (hands, body, holsters).\n"
+     "; The launch option -holevr=flat, -holevr=keyboard or -holevr=motion wins\n"
+     "; over this for one run.\n"
+     "play_mode=auto\n"
+     "\n"
+     "; In VR (play_mode=auto): motion = motion controllers, keyboard = mouse and\n"
+     "; keyboard. The VR tab's Controls row sets this; it takes effect the next\n"
+     "; time the game starts.\n"
+     "vr_control_style=motion\n"},
     {"vr_enabled",
      "\n"
-     "; 1 = play in VR (needs SteamVR running), 0 = normal flat game.\n"
+     "; Older switch: 0 = the flat game (same as play_mode=flat).\n"
      "vr_enabled=1\n"
      "\n"
      "; Render resolution relative to what the headset asks for (0.3 - 2.0).\n"

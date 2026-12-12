@@ -160,6 +160,16 @@ void OnFactoryCreated(void* factory, REFIID riid) {
 
 ID3D12CommandQueue* GameQueue() { return g_queue.load(); }
 
+HWND GameWindow() {
+    IDXGISwapChain* sc = g_game_swapchain.load();
+    IDXGISwapChain1* sc1 = nullptr;
+    if (!sc || FAILED(sc->QueryInterface(IID_PPV_ARGS(&sc1)))) return nullptr;
+    HWND hwnd = nullptr;
+    sc1->GetHwnd(&hwnd);
+    sc1->Release();
+    return hwnd;
+}
+
 void NudgeWindow() {
     IDXGISwapChain* sc = g_game_swapchain.load();
     IDXGISwapChain1* sc1 = nullptr;

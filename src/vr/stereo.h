@@ -47,6 +47,16 @@ void SetGameFrameCallback(void (*fn)());
 bool HeadOffsetWorld(FVector* offset_cm);
 bool ShiftOriginWorld(const FVector& world_delta_cm);
 
+// The game's own camera for the latest views, before the headset's offset:
+// where it is (as drawn, cm) and its full rotation (where the game aims,
+// mouse pitch included). Thread-safe; false until the first headset frame.
+bool GameView(FVector* world_cm, FQuat* rotation);
+
+// A world point (cm) in OpenXR tracking space (metres), for things drawn by
+// the headset compositor at a place in the world. The inverse of
+// TrackingToWorld's position, without the character's lead.
+bool WorldToTracking(const FVector& world_cm, XrVector3f* tracking_m);
+
 // The game camera's location for the frame being prepared, before the
 // headset's offset is added: the latest frame's, plus the character's move
 // since then during the player's tick (below). False until the first

@@ -9,6 +9,7 @@
 #include <string>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "game/game.h"
 #include "ue/call.h"
@@ -189,7 +190,10 @@ void RunNow(const std::string& command, UObject context) {
 void Init() {
     g_ksl = ue::FindObject("KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary");
     if (!g_ksl.load()) log::Warn("cvars: KismetSystemLibrary not found, console variables can't be set");
-    std::string aa = config::GetString("vr_anti_aliasing", "fxaa");
+    // Mouse-and-keyboard VR keeps the game's own anti-aliasing, shadows and
+    // Lumen settings (owner 2026-12-12); cvar.* lines still apply.
+    const bool game_own = play_mode::Keyboard();
+    std::string aa = game_own ? std::string("game") : config::GetString("vr_anti_aliasing", "fxaa");
     for (int i = 0; i < static_cast<int>(sizeof(kAaModes) / sizeof(kAaModes[0])); ++i)
         if (aa == kAaModes[i].name) g_aa_index = i;
     if (g_aa_index >= 0) Want("r.AntiAliasingMethod", std::to_string(kAaModes[g_aa_index].method));
@@ -215,14 +219,14 @@ void Init() {
     // 71.3 FPS (owner's 2026-11-07 09:21 run, with GI quality 1), but the
     // owner asked for them back to the game's own the same day. Both stay
     // here as options: vr_shadow_quality=high, vr_lumen_probes=half.
-    const std::string shadows = config::GetString("vr_shadow_quality", "game");
+    const std::string shadows = game_own ? std::string("game") : config::GetString("vr_shadow_quality", "game");
     constexpr const char* kQuality[] = {"low", "medium", "high", "epic", "cinematic"};
     int shadow_level = -1;
     for (int i = 0; i < 5; ++i)
         if (shadows == kQuality[i]) shadow_level = i;
     if (shadow_level >= 0) Want("sg.ShadowQuality", std::to_string(shadow_level));
     else if (shadows != "game") log::Warn("cvars: unknown vr_shadow_quality=%s, leaving the game's", shadows.c_str());
-    const std::string probes = config::GetString("vr_lumen_probes", "game");
+    const std::string probes = game_own ? std::string("game") : config::GetString("vr_lumen_probes", "game");
     if (probes == "half") Want("r.Lumen.ScreenProbeGather.DownsampleFactor", "32");
     else if (probes == "full") Want("r.Lumen.ScreenProbeGather.DownsampleFactor", "16");
     else if (probes != "game") log::Warn("cvars: unknown vr_lumen_probes=%s, leaving the game's", probes.c_str());

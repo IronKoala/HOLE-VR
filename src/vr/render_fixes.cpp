@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
@@ -422,15 +423,23 @@ bool Init() {
         g_component_visible = refl::FindProperty(scene_component, "bVisible");
         if (!g_component_visible.bool_mask) g_component_visible = {};
     }
-    g_disable_player_capture = config::GetBool("vr_disable_player_scene_capture", true);
-    g_kill_shot_camera_when_shown = config::GetBool("vr_kill_shot_camera_when_shown", false);
+    // Mouse-and-keyboard VR is the flat game seen in a headset: every effect,
+    // capture, scope and lighting setting stays as the game's own settings
+    // have it (owner 2026-12-12: "players should turn them off themselves").
+    // Init still runs for the exposure readings the menu brightness uses.
+    const bool game_own = play_mode::Keyboard();
+    if (game_own)
+        log::Info("render fixes: mouse-and-keyboard VR, every effect left to the game's own settings "
+                  "(the vr_disable_*, vr_scope_*, vr_lumen_gi_quality and capture settings apply to motion controls)");
+    g_disable_player_capture = !game_own && config::GetBool("vr_disable_player_scene_capture", true);
+    g_kill_shot_camera_when_shown = !game_own && config::GetBool("vr_kill_shot_camera_when_shown", false);
     {
         std::string v = config::GetString("vr_scope_view", "near_eye");
         for (char& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        g_scope_near_eye = v != "always" && v != "game";
+        g_scope_near_eye = !game_own && v != "always" && v != "game";
         std::string z = config::GetString("vr_scope_zoom", "eye");
         for (char& ch : z) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        g_scope_zoom_eye = z != "game";
+        g_scope_zoom_eye = !game_own && z != "game";
         g_scope_zoom_flat = z == "flat";
         if (g_scope_zoom_eye && !g_capture_fov.valid())
             log::Warn("render fixes: the 2D scene capture's FOVAngle was not found: scopes keep the game's zoom");
@@ -471,7 +480,7 @@ bool Init() {
             ++found;
         }
         log::Info("render fixes: %d of %zu reflection and GI settings readable", found, std::size(g_light));
-        g_gi_quality_cap = config::GetFloat("vr_lumen_gi_quality", 1.f);
+        g_gi_quality_cap = game_own ? 0.f : config::GetFloat("vr_lumen_gi_quality", 1.f);
         if (g_gi_quality_cap > 0.f)
             log::Info("render fixes: Lumen GI quality capped at %.2f in VR (vr_lumen_gi_quality; 0 = the game's own, which is 2 in levels)%s",
                       g_gi_quality_cap,
@@ -480,7 +489,7 @@ bool Init() {
 
     int enabled = 0;
     for (Fix& f : g_fixes) {
-        if (!config::GetBool(f.setting, true)) continue;
+        if (game_own || !config::GetBool(f.setting, true)) continue;
         refl::PropertyInfo flag = refl::FindProperty(pp_struct, f.override);
         refl::PropertyInfo val = refl::FindProperty(pp_struct, f.value);
         if (!flag.valid() || flag.type != "BoolProperty" || !flag.bool_mask || !val.valid() ||

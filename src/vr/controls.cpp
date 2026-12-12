@@ -18,6 +18,7 @@
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
+#include "core/play_mode.h"
 #include "game/game.h"
 #include "game/gun.h"
 #include "game/weapon_custom.h"
@@ -240,7 +241,9 @@ FVector g_shell_nudge;
 void LoadHolsterSpots();
 
 void LoadSettings() {
-    g_set.enabled = config::GetBool("vr_controls", true);
+    // Mouse-and-keyboard VR (core/play_mode.h): no hands, no locomotion, and
+    // the game's own mouse/keyboard/gamepad axes pass (BeforeGameAxis).
+    g_set.enabled = config::GetBool("vr_controls", true) && play_mode::MotionControls();
     // Same reading as the VR tab's Turn style row: unknown values are Smooth.
     turn::Style style = turn::StyleFromMode(config::GetInt("turn_mode", 1));
     g_set.smooth_turn = style == turn::Style::kSmooth;
@@ -577,6 +580,35 @@ void LogHandPoseState(int hand, int state) {
     log::Info("controls: %s controller pose: %s", hand == 0 ? "left" : "right", kText[state]);
 }
 
+// The head (between the eyes) and each eye, in the world, from the latest
+// headset views.
+struct HeadAndEyes {
+    hands::Pose head;
+    bool head_ok = false;
+    hands::Pose eyes[2];
+    bool eyes_ok[2] = {false, false};
+};
+void ReadHeadAndEyes(HeadAndEyes* out) {
+    xr::EyeView v[2];
+    if (!xr::LatestViews(v)) return;
+    XrPosef c = v[0].pose;
+    c.position.x = (v[0].pose.position.x + v[1].pose.position.x) * 0.5f;
+    c.position.y = (v[0].pose.position.y + v[1].pose.position.y) * 0.5f;
+    c.position.z = (v[0].pose.position.z + v[1].pose.position.z) * 0.5f;
+    out->head_ok = ToWorld(c, &out->head);
+    if (out->head_ok)
+        for (int e = 0; e < 2; ++e) out->eyes_ok[e] = ToWorld(v[e].pose, &out->eyes[e]);
+}
+// Under g_hands_mutex.
+void StoreHeadAndEyes(const HeadAndEyes& he) {
+    g_head = he.head;
+    g_head_valid = he.head_ok;
+    for (int e = 0; e < 2; ++e) {
+        g_eye[e] = he.eyes[e];
+        g_eye_valid[e] = he.eyes_ok[e];
+    }
+}
+
 void UpdateHands(const input::Snapshot& s) {
     hands::HandState h[2];
     for (int i = 0; i < 2; ++i) {
@@ -596,20 +628,8 @@ void UpdateHands(const input::Snapshot& s) {
         h[i].valid = true;
         h[i].time = g_clock;
     }
-    hands::Pose head;
-    bool head_ok = false;
-    xr::EyeView v[2];
-    if (xr::LatestViews(v)) {
-        XrPosef c = v[0].pose;
-        c.position.x = (v[0].pose.position.x + v[1].pose.position.x) * 0.5f;
-        c.position.y = (v[0].pose.position.y + v[1].pose.position.y) * 0.5f;
-        c.position.z = (v[0].pose.position.z + v[1].pose.position.z) * 0.5f;
-        head_ok = ToWorld(c, &head);
-    }
-    hands::Pose eyes[2];
-    bool eyes_ok[2] = {false, false};
-    if (head_ok)
-        for (int e = 0; e < 2; ++e) eyes_ok[e] = ToWorld(v[e].pose, &eyes[e]);
+    HeadAndEyes he;
+    ReadHeadAndEyes(&he);
     std::lock_guard<std::mutex> lock(g_hands_mutex);
     for (int i = 0; i < 2; ++i) {
         const input::HandInput& in = s.hand[i];
@@ -628,12 +648,17 @@ void UpdateHands(const input::Snapshot& s) {
     g_edit_buttons.left_stick_pressed = s.hand[input::kLeft].stick_click.pressed;
     g_hands[0] = h[0];
     g_hands[1] = h[1];
-    g_head = head;
-    g_head_valid = head_ok;
-    for (int e = 0; e < 2; ++e) {
-        g_eye[e] = eyes[e];
-        g_eye_valid[e] = eyes_ok[e];
-    }
+    StoreHeadAndEyes(he);
+}
+
+// Head and eyes only, hands left invalid: mouse-and-keyboard VR, where the
+// controllers aren't used but the game's listener (vr_audio_listener=head)
+// and the head-in-wall fade (comfort) still follow the head.
+void UpdateHeadOnly() {
+    HeadAndEyes he;
+    ReadHeadAndEyes(&he);
+    std::lock_guard<std::mutex> lock(g_hands_mutex);
+    StoreHeadAndEyes(he);
 }
 
 // ---- locomotion and turning ----
@@ -7854,6 +7879,7 @@ void OnTick(UObject player, float dt) {
         ReleaseModalActions(player, "tracking unavailable");
         teleport::Hide();
         g_late_ok = false;
+        if (play_mode::Keyboard()) UpdateHeadOnly();
         return;
     }
     UpdateHands(s);

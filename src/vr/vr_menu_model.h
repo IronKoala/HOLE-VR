@@ -21,6 +21,7 @@ struct Choice {
 // kMeasureArms = Calibrate body, kGripEditor = open/close the grip editor
 // (choice 1 is shown while it is open), kMoveHolsters = move the holsters.
 enum class RowKind { kChoice, kMeasureArms, kGripEditor, kMoveHolsters };
+enum class PlayStyle { kBoth, kMotion, kKeyboard };
 struct Row {
     const char* label;
     RowKind kind = RowKind::kChoice;
@@ -36,6 +37,9 @@ struct Row {
     // choice n). No `only_with`: always shown.
     const char* only_with = nullptr;
     unsigned only_choices = 0;
+    // Which way of playing the row belongs to (core/play_mode.h): rows for
+    // the hands, body, sticks and guns do nothing with mouse and keyboard.
+    PlayStyle style = PlayStyle::kBoth;
 };
 
 const std::vector<Row>& Rows();
@@ -55,5 +59,8 @@ bool SameValue(const std::string& a, const std::string& b);
 std::string RowText(const Row& row, int choice);
 // Whether the row is shown with the current settings (see Row::only_with).
 bool Shown(const Row& row, const Getter& get);
+// Whether the row belongs to this run's way of playing (Row::style); `keyboard`
+// is true in mouse-and-keyboard VR.
+bool ForStyle(const Row& row, bool keyboard);
 
 }  // namespace holevr::vr::vr_menu

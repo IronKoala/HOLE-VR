@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/perf.h"
@@ -311,6 +312,10 @@ struct Laser {
     bool hit = false;
     bool pressed = false;
     float length_m = 0.f;
+    // Mouse-and-keyboard VR: no beam, only the dot, where the mouse cursor
+    // is on the menu (tracking space).
+    bool mouse = false;
+    XrVector3f dot_at{};
 };
 std::mutex g_laser_mutex;
 Laser g_laser;
@@ -3079,6 +3084,10 @@ const char* const kFlatOnlyHudParts[] = {"HUDP_Dot", "HUDP_NavIcon"};
 
 void HideFlatOnlyParts() {
     for (const char* name : kFlatOnlyHudParts) {
+        // Mouse-and-keyboard VR: the HUD floats centred on where the game
+        // aims, so its crosshair dot is right; the waypoint marker is placed
+        // for the flat screen's field of view, which the HUD doesn't match.
+        if (play_mode::Keyboard() && std::string(name) == "HUDP_Dot") continue;
         UObject part = 0;
         if (!ue::GetProp(HP.widget, name, part) || !part) continue;
         uint8_t vis = Visibility(part);
@@ -3152,9 +3161,11 @@ bool HostHud(UObject hud) {
     }
     int outlined = OutlineText(texts);
     HideFlatOnlyParts();
-    log::Info("world menu: the in-level HUD (%s) is now on the forearm, off the flat screen; it shows when you "
-              "look at your arm (%d widgets, %d of %zu texts outlined, %zu blurs hidden)",
-              ue::GetName(ue::GetClass(hud)).c_str(), widgets, outlined, texts.size(), blurs.size());
+    log::Info("world menu: the in-level HUD (%s) is now %s (%d widgets, %d of %zu texts outlined, %zu blurs hidden)",
+              ue::GetName(ue::GetClass(hud)).c_str(),
+              play_mode::Keyboard() ? "floating in view, off the flat screen"
+                                    : "on the forearm, off the flat screen; it shows when you look at your arm",
+              widgets, outlined, texts.size(), blurs.size());
     LogHudParts(hud);
     return true;
 }
@@ -3180,7 +3191,7 @@ void UnhostHud(const char* why) {
 void FindHud(UObject player) {
     static double s_next = 0;
     double now = Now();
-    if (!S.enabled || !S.hud || !S.forearm || now < s_next) return;
+    if (!S.enabled || !S.hud || !(S.forearm || play_mode::Keyboard()) || now < s_next) return;
     s_next = now + 0.5;
     WalkScope walk;
     if (!G.actor || !Alive(G.actor, G.actor_index)) return;
@@ -3218,6 +3229,112 @@ bool g_force_hud = false;  // game thread; GPU cost test
 
 // Every frame: keeps the HUD on the arm, fades it in and out, and lets go of
 // it when the game takes it away or puts it back on the flat screen.
+UObject g_player = 0;  // game thread
+int g_player_index = -1;
+
+// ------------------------------------------------ HUD in view (keyboard) --
+// Mouse-and-keyboard VR: the game's HUD floats in view where the flat
+// screen's picture would be, centred on where the game aims (its camera's
+// own direction, mouse pitch included): the crosshair dot in its middle is
+// on the aim line, ammo and health toward its corners. It rides on the game's
+// camera manager, which the engine moves to the final camera of each frame
+// before the frame is drawn, so it never trails the view when the mouse
+// turns. Checked once a second against the camera the eyes were drawn from;
+// if they ever disagree it is placed by hand every frame instead.
+// hole-vr.ini: keyboard_hud_distance_m (1.5), keyboard_hud_width_deg (64,
+// how wide it looks), keyboard_hud_on_top (1: drawn over walls).
+struct ViewHud {
+    UObject parent = 0;  // the camera manager's root component it rides on
+    int parent_index = -1;
+    UObject comp = 0;    // the HUD panel it was attached for
+    bool by_hand = false;
+    double checked_at = 0;
+    int check_logs = 0;
+} VH;
+
+double ViewHudDistanceCm() {
+    return std::clamp(config::GetFloat("keyboard_hud_distance_m", 1.5f), 0.5f, 10.f) * G.cm_per_m;
+}
+double ViewHudScale() {
+    const double deg = std::clamp(config::GetFloat("keyboard_hud_width_deg", 64.f), 20.f, 120.f);
+    return 2.0 * ViewHudDistanceCm() * std::tan(deg * 0.5 * kDegToRad) / kDrawW;
+}
+
+bool PlaceHudInView() {
+    if (!HP.comp || !g_player) return false;
+    if (config::GetBool("keyboard_hud_on_top", true)) DrawOnTop(HP.comp);
+    const double d = ViewHudDistanceCm();
+    const double s = ViewHudScale();
+    if (VH.by_hand) {
+        FVector at;
+        FQuat q;
+        if (!stereo::GameView(&at, &q)) return false;
+        SetWorldPose(HP.comp, at + q.Rotate(FVector{d, 0, 0}), ToRotator(q * YawOnly(180.0)));
+        ue::Call sc(HP.comp, "SetWorldScale3D");
+        sc.Set("NewScale", FVector{s, s, s});
+        sc.Invoke();
+        return true;
+    }
+    UObject pc = 0, cam = 0, root = 0;
+    if (!ue::GetProp(g_player, "Controller", pc) || !pc || !ue::GetProp(pc, "PlayerCameraManager", cam) || !cam ||
+        !ue::GetProp(cam, "RootComponent", root) || !root)
+        return false;
+    if (root != VH.parent || HP.comp != VH.comp || !Alive(VH.parent, VH.parent_index)) {
+        ue::Call at(HP.comp, "K2_AttachToComponent");
+        at.Set("Parent", root).Set("SocketName", FName{}).Set("LocationRule", uint8_t{2})  // SnapToTarget
+            .Set("RotationRule", uint8_t{2}).Set("ScaleRule", uint8_t{0}).Set("bWeldSimulatedBodies", false);  // scale: KeepRelative
+        const bool ok = at.Invoke() && at.Result<bool>();
+        if (!ok) {
+            log::Warn("world menu: the HUD could not ride on the game camera; placed by hand every frame instead");
+            VH.by_hand = true;
+            return false;
+        }
+        VH.parent = root;
+        VH.parent_index = IndexOf(root);
+        VH.comp = HP.comp;
+        VH.checked_at = 0;
+        log::Info("world menu: HUD rides on the game camera (%s), %.2f m ahead, %.0f deg wide",
+                  ue::GetName(cam).c_str(), d / G.cm_per_m, config::GetFloat("keyboard_hud_width_deg", 64.f));
+    }
+    ue::Call rel(HP.comp, "K2_SetRelativeLocationAndRotation");
+    rel.Set("NewLocation", FVector{d, 0, 0}).Set("NewRotation", FRotator{0, 180, 0}).Set("bSweep", false)
+        .Set("bTeleport", true);
+    rel.Invoke();
+    ue::Call sc(HP.comp, "SetRelativeScale3D");
+    sc.Set("NewScale3D", FVector{s, s, s});
+    sc.Invoke();
+    // Once a second: is the camera manager where the eyes were drawn from?
+    const double now = Now();
+    if (now - VH.checked_at >= 1.0) {
+        VH.checked_at = now;
+        FVector eyes_cam;
+        FQuat eyes_rot;
+        ue::Call l(root, "K2_GetComponentLocation");
+        ue::Call r(root, "K2_GetComponentRotation");
+        if (stereo::GameView(&eyes_cam, &eyes_rot) && l.Invoke() && r.Invoke()) {
+            const FVector off = l.Result<FVector>() - eyes_cam;
+            const double cm = std::sqrt(off.X * off.X + off.Y * off.Y + off.Z * off.Z);
+            const FVector f1 = ToQuat(r.Result<FRotator>()).Rotate(FVector{1, 0, 0});
+            const FVector f2 = eyes_rot.Rotate(FVector{1, 0, 0});
+            const double deg = std::acos(std::clamp(f1.X * f2.X + f1.Y * f2.Y + f1.Z * f2.Z, -1.0, 1.0)) * kRadToDeg;
+            if (VH.check_logs < 6) {
+                ++VH.check_logs;
+                log::Info("world menu: HUD's camera vs the eyes' camera: %.1f cm, %.2f deg apart", cm, deg);
+            }
+            // A frame of fast walking or turning is well under these.
+            if (cm > 60.0 || deg > 10.0) {
+                log::Warn("world menu: the game camera manager isn't where the view is drawn from (%.0f cm, %.1f deg); "
+                          "the HUD is placed by hand every frame instead", cm, deg);
+                ue::Call det(HP.comp, "K2_DetachFromComponent");
+                det.Set("LocationRule", uint8_t{1}).Set("RotationRule", uint8_t{1}).Set("ScaleRule", uint8_t{1});
+                det.Invoke();
+                VH.by_hand = true;
+            }
+        }
+    }
+    return true;
+}
+
 void UpdateHud(double now) {
     if (!HP.widget) return;
     WalkScope walk;
@@ -3233,7 +3350,9 @@ void UpdateHud(double now) {
     // comes back onto the arm on the next look (FindHud).
     if (CallBool(HP.widget, "IsInViewport")) return UnhostHud("was put back on the flat screen by the game");
     bool want = false;
-    if (G.panels.empty() && PlaceOnForearm()) {
+    if (play_mode::Keyboard()) {
+        want = G.panels.empty() && PlaceHudInView();
+    } else if (G.panels.empty() && PlaceOnForearm()) {
         if (LookingAtArm() || g_force_hud) HP.look_until = now + 0.4;
         want = now < HP.look_until;
         double s = Scale() * S.hud_size;
@@ -3262,7 +3381,7 @@ void UpdateHud(double now) {
     }
     if (a >= 1.f && !HP.captured) {
         HP.captured = true;
-        log::Info("world menu: HUD shown on the arm (you looked at it)");
+        log::Info(play_mode::Keyboard() ? "world menu: HUD shown in view" : "world menu: HUD shown on the arm (you looked at it)");
         xr::RequestCapture("forearm-hud");
     }
 }
@@ -3420,7 +3539,161 @@ Hit RayPanel(const FVector& o, const FVector& d, const Panel& p) {
     return h;
 }
 
+// ------------------------------------------- mouse pointer (keyboard) --
+// Mouse-and-keyboard VR (core/play_mode.h): the menus float in front and the
+// mouse moves a cursor over them. The game shows its own mouse cursor while
+// a menu is open; where that cursor is in the game window is where ours is
+// on the top menu: the window's edges are the edges of the part of the menu
+// that holds its buttons. The left button clicks, the wheel scrolls. The
+// mouse wheel is read from the game window's own messages (raw input
+// belongs to the game: a second registration would take it away).
+std::atomic<int> g_wheel{0};  // wheel movement not yet used, WHEEL_DELTA units
+struct WheelHook {
+    HWND hwnd;
+    WNDPROC old;
+};
+std::vector<WheelHook> g_wheel_hooks;  // game thread
+std::mutex g_wheel_mutex;              // guards g_wheel_hooks against the window's thread
+
+LRESULT CALLBACK WheelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    WNDPROC old = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_wheel_mutex);
+        for (const WheelHook& h : g_wheel_hooks)
+            if (h.hwnd == hwnd) old = h.old;
+    }
+    if (msg == WM_MOUSEWHEEL) g_wheel += GET_WHEEL_DELTA_WPARAM(wp);
+    return old ? CallWindowProcW(old, hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void WatchWheel(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    {
+        std::lock_guard<std::mutex> lock(g_wheel_mutex);
+        for (const WheelHook& h : g_wheel_hooks)
+            if (h.hwnd == hwnd) return;
+    }
+    // Added to the list before the swap, so the first message finds it.
+    {
+        std::lock_guard<std::mutex> lock(g_wheel_mutex);
+        g_wheel_hooks.push_back({hwnd, reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd, GWLP_WNDPROC))});
+    }
+    LONG_PTR prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WheelProc));
+    std::lock_guard<std::mutex> lock(g_wheel_mutex);
+    g_wheel_hooks.back().old = reinterpret_cast<WNDPROC>(prev);
+    log::Info("world menu: the mouse wheel scrolls the menus (game window %p)", static_cast<void*>(hwnd));
+}
+
+// Where the mouse cursor is in the game window, 0..1 from its top left
+// corner (clamped to the window).
+bool MouseInWindow(HWND hwnd, double* u, double* v) {
+    POINT pt;
+    RECT rc;
+    if (!hwnd || !GetCursorPos(&pt) || !ScreenToClient(hwnd, &pt) || !GetClientRect(hwnd, &rc)) return false;
+    const double w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w < 8 || h < 8) return false;
+    *u = std::clamp(pt.x / w, 0.0, 1.0);
+    *v = std::clamp(pt.y / h, 0.0, 1.0);
+    return true;
+}
+
+void UpdateMousePointer() {
+    Laser laser;
+    const HWND hwnd = dxgi_hooks::GameWindow();
+    WatchWheel(hwnd);
+    const int wheel = g_wheel.exchange(0);
+    const Panel* top = nullptr;
+    for (const auto& p : G.panels)
+        if (p.shown && WidgetShows(p)) top = &p;
+    double u = 0.5, v = 0.5;
+    if (!top || !Alive(G.wic, G.wic_index) || !MouseInWindow(hwnd, &u, &v)) {
+        SendHit(nullptr, FVector{}, FVector{1, 0, 0});
+        ReleaseKey();
+        std::lock_guard<std::mutex> lock(g_laser_mutex);
+        g_laser = laser;
+        return;
+    }
+    const FQuat rot = ToQuat(PanelRotation());
+    const FVector n = rot.Rotate(FVector{1, 0, 0});  // the panel's face, toward you
+    const double s = Scale() * top->zoom;
+    // The same area RayPanel lets the laser hit: the buttons' box, 30 layout
+    // pixels wider each way. The panel's +Y is the menu's left (PlaceOnForearm),
+    // so the window's right edge is -Y.
+    const double half_w = top->half_w + 30, half_h = top->half_h + 30;
+    Hit hit;
+    hit.ok = true;
+    hit.panel = top;
+    hit.point = PanelCentre(*top) + rot.Rotate(FVector{0, -(u - 0.5) * 2.0 * half_w * s, (0.5 - v) * 2.0 * half_h * s});
+    hit.t = 0.03 * G.cm_per_m;
+    const FVector o = hit.point + n * hit.t;
+    const FVector d = n * -1.0;
+    SetWorldPose(G.wic, o, FRotator{std::asin(std::clamp(d.Z, -1.0, 1.0)) * kRadToDeg, std::atan2(d.Y, d.X) * kRadToDeg, 0});
+    SendHit(&hit, o, d);
+    LogLaser(hit, d);
+    const float want = static_cast<float>(0.06 * G.cm_per_m);
+    if (want != G.last_distance) {
+        ue::SetProp<float>(G.wic, "InteractionDistance", want);
+        G.last_distance = want;
+    }
+    // Clicks only while the game window has the keyboard and mouse (a click
+    // on another window is not a click in the game).
+    const bool focused = hwnd && GetForegroundWindow() == hwnd;
+    const int button = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+    const bool down = focused && (GetAsyncKeyState(button) & 0x8000) != 0;
+    if (down && !G.pt.key_down) {
+        ue::process_event::GameCodeScope game_code;  // see ReleaseKey
+        ue::Call c(G.wic, "PressPointerKey");
+        c.Set("Key", Key{LeftMouse()});
+        c.Invoke();
+        G.pt.key_down = true;
+    } else if (!down && G.pt.key_down) {
+        ReleaseKey();
+    }
+    // Escape with the pause menu on top closes it, as on the flat screen. The
+    // controller menu button needed the same help: the game opens the pause
+    // menu on Escape but doesn't close it from a panel. If the game does
+    // close it itself within 0.15 s, nothing more is done.
+    static bool s_esc_down = false;
+    static double s_esc_close_at = -1;
+    const bool esc = focused && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    if (esc && !s_esc_down && PauseMenuOnTop()) s_esc_close_at = perf::NowMs() + 150.0;
+    s_esc_down = esc;
+    if (s_esc_close_at > 0 && perf::NowMs() >= s_esc_close_at) {
+        s_esc_close_at = -1;
+        if (PauseMenuOnTop()) {
+            log::Info("world menu: Escape closes the pause menu");
+            RequestClosePause();
+        }
+    }
+    // One wheel notch (120) is one scroll step, up is up.
+    if (focused && wheel != 0) {
+        const int notches = std::clamp(wheel / WHEEL_DELTA, -10, 10);
+        if (notches == 0) g_wheel += wheel;  // a fine wheel: keep it until it makes a notch
+        for (int i = 0; i < std::abs(notches); ++i) {
+            ue::process_event::GameCodeScope game_code;  // see ReleaseKey
+            ue::Call c(G.wic, "ScrollWheel");
+            c.Set("ScrollDelta", notches > 0 ? 1.f : -1.f);
+            c.Invoke();
+        }
+        if (notches != 0 && G.pt.scroll_logs < 12) {
+            ++G.pt.scroll_logs;
+            log::Info("world menu: mouse wheel scrolled %s %s %d", top->name.c_str(), notches > 0 ? "up" : "down",
+                      std::abs(notches));
+        }
+    }
+    // The cursor dot, drawn by the headset just in front of the menu.
+    if (stereo::WorldToTracking(hit.point + n * (0.004 * G.cm_per_m), &laser.dot_at)) {
+        laser.show = true;
+        laser.mouse = true;
+        laser.hit = true;
+        laser.pressed = G.pt.key_down;
+    }
+    std::lock_guard<std::mutex> lock(g_laser_mutex);
+    g_laser = laser;
+}
+
 void UpdatePointer() {
+    if (play_mode::Keyboard()) return UpdateMousePointer();
     // This pump runs only with a hosted menu. Retire its input before any
     // ReleaseKey/PressPointerKey callback can close it and resume gameplay.
     input::Snapshot in = input::PeekForMenu();
@@ -3595,8 +3868,6 @@ void UpdatePointer() {
 // exposure (raw value 0.55 showed as 0.94 at 1.76). So the menus are drawn
 // at 2^-(exposure - menu_full_brightness_at) with the reference at -1 stops,
 // wherever you are.
-UObject g_player = 0;  // game thread
-int g_player_index = -1;
 
 void ApplyBrightness() {
     for (const auto& p : G.panels)
@@ -3704,8 +3975,11 @@ void OnGameFrame() {
     UpdateHud(now);
     if (G.panels.empty()) {
         g_active = false;
+        g_wheel = 0;  // the wheel in play is the game's (weapons), not a menu scroll
         SendHit(nullptr, FVector{}, FVector{1, 0, 0});  // let go of the last menu's button
-        RestoreDepthTest();
+        // The floating HUD (keyboard mode) stays drawn over walls, as the
+        // flat HUD is; it shares the menus' material.
+        if (!(play_mode::Keyboard() && HP.widget && config::GetBool("keyboard_hud_on_top", true))) RestoreDepthTest();
         if (!g_boxes.empty() || g_box_wanted.load()) PutBoxesBack();
         if (!LL.on.empty()) {
             LL.on.clear();
@@ -4026,6 +4300,33 @@ XrQuaternionf FromAxes(V3 x, V3 y, V3 z) {
     return q;
 }
 
+// The mouse cursor on a menu (keyboard mode): the laser's dot alone, facing
+// the head, about the same size to the eye wherever the menu is.
+void AddMouseDot(XrSession session, XrSpace space, const Laser& l,
+                 std::vector<const XrCompositionLayerBaseHeader*>& layers) {
+    xr::EyeView eyes[2];
+    if (!xr::LatestViews(eyes)) return;
+    if (!LG.uploaded && !UploadLaser(session)) return;
+    V3 head = Mul(Add(FromXr(eyes[0].pose.position), FromXr(eyes[1].pose.position)), 0.5f);
+    V3 end = FromXr(l.dot_at);
+    V3 to_head = Sub(head, end);
+    float dist = std::sqrt(Dot(to_head, to_head));
+    if (dist < 0.05f) return;
+    V3 dz = Mul(to_head, 1.f / dist);
+    V3 up{0, 1, 0};
+    V3 dx = Norm(Cross(up, dz));
+    V3 dy = Cross(dz, dx);
+    float size = (l.pressed ? 0.010f : 0.014f) * std::max(0.5f, dist / 1.0f);
+    LG.dot.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    LG.dot.space = space;
+    LG.dot.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    LG.dot.subImage.swapchain = LG.swapchain;
+    LG.dot.subImage.imageRect = {{0, 0}, {64, kTexH}};
+    LG.dot.pose = {FromAxes(dx, dy, dz), {end.x, end.y, end.z}};
+    LG.dot.size = {size, size};
+    layers.push_back(reinterpret_cast<const XrCompositionLayerBaseHeader*>(&LG.dot));
+}
+
 struct LaserListener : xr::Listener {
     void AddLayers(XrSession session, XrSpace space, XrTime,
                    std::vector<const XrCompositionLayerBaseHeader*>& layers) override {
@@ -4035,6 +4336,7 @@ struct LaserListener : xr::Listener {
             l = g_laser;
         }
         if (!l.show || !g_active.load()) return;
+        if (l.mouse) return AddMouseDot(session, space, l, layers);
         input::Snapshot in = input::Peek();
         if (!in.valid || !in.hand[l.hand].aim_valid) return;
         xr::EyeView eyes[2];
@@ -4098,14 +4400,17 @@ void Init() {
     S.drop_m = config::GetFloat("menu_world_drop_m", 0.15f);
     S.follow_deg = config::GetFloat("menu_panel_follow_deg", 60.f);
     S.backdrop = std::clamp(config::GetFloat("menu_world_backdrop_v2", 0.f), 0.f, 1.f);
-    S.forearm = config::GetString("menu_world_place", "forearm") != "front";
+    // Mouse-and-keyboard VR has no tracked arm: menus float in front and the
+    // mouse moves a cursor on them (owner's choice 2026-12-12: "Float in
+    // front, no box"); the HUD floats in view (UpdateHud).
+    S.forearm = config::GetString("menu_world_place", "forearm") != "front" && play_mode::MotionControls();
     S.arm = config::GetString("wrist_hud_hand", "left") == "right" ? input::kRight : input::kLeft;
     S.arm_width_m = config::GetFloat("menu_forearm_width_m", 0.30f);
     S.arm_along_m = config::GetFloat("menu_forearm_along_m", 0.20f);
     S.arm_back_m = config::GetFloat("menu_forearm_back_m", 0.05f);
     S.arm_roll_deg = config::GetFloat("menu_forearm_turn_deg", 0.f);
     S.hide_covers = config::GetBool("menu_hide_focus_cover", true);
-    S.laser = config::GetBool("menu_world_laser", true);
+    S.laser = config::GetBool("menu_world_laser", true) && play_mode::MotionControls();
     S.stack = config::GetBool("menu_submenu_replaces", true);
     S.arm_size = std::clamp(config::GetFloat("menu_forearm_size", 1.25f), 0.5f, 3.f);
     S.hide_backdrops = config::GetBool("menu_hide_backdrops", true);

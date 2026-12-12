@@ -283,8 +283,38 @@ static void TestDefaultsAndActions() {
     }
 }
 
+// Mouse-and-keyboard VR shows only what does something without hands
+// (owner 2026-12-12); the Controls row is in both, so you can switch back.
+static void TestPlayStyles() {
+    auto both = [](const char* label) {
+        const Row& r = RowNamed(label);
+        return ForStyle(r, true) && ForStyle(r, false);
+    };
+    auto motion_only = [](const char* label) {
+        const Row& r = RowNamed(label);
+        return !ForStyle(r, true) && ForStyle(r, false);
+    };
+    auto keyboard_only = [](const char* label) {
+        const Row& r = RowNamed(label);
+        return ForStyle(r, true) && !ForStyle(r, false);
+    };
+    EXPECT(both("Controls") && both("Wall fade") && both("Height") && both("World size") && both("Monitor shows"));
+    EXPECT(keyboard_only("Mouse tilts view"));
+    for (const char* label : {"Moving", "Turn style", "Move stick", "Move toward", "Vignette moving", "Vignette turning",
+                              "Real crouch", "Hop to jump", "Roomscale", "Grip", "Aim smoothing", "Rifle stock",
+                              "Gun stops at walls", "Gun kick", "Calibrate body", "Edit hand grips", "Move holsters"})
+        EXPECT(motion_only(label));
+    for (const auto& r : Rows())
+        if (std::string(r.label) == "Turn speed") EXPECT(!ForStyle(r, true) && ForStyle(r, false));
+    // The Controls row writes vr_control_style, which play_mode reads.
+    const Row& c = RowNamed("Controls");
+    EXPECT(c.choices.size() == 2 && std::string(c.choices[0].sets[0].key) == "vr_control_style" &&
+           std::string(c.choices[1].sets[0].value) == "keyboard");
+}
+
 int main() {
     TestIniEdit();
+    TestPlayStyles();
     TestRows();
     TestCurrent();
     TestShown();

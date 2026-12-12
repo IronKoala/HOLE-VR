@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "game/game.h"
@@ -55,7 +56,7 @@ struct Settings {
 } S;
 
 void LoadSettings() {
-    S.enabled = config::GetBool("drinks_by_hand", true);
+    S.enabled = config::GetBool("drinks_by_hand", true) && play_mode::MotionControls();
     S.finger_buttons = config::GetBool("drinks_finger_buttons", true);
     S.press_gap_cm = config::GetFloat("drinks_press_gap_cm", 0.6f);
     S.sink_cm = config::GetFloat("drinks_button_sink_cm", 0.35f);

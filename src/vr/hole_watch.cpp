@@ -6,6 +6,7 @@
 #include <string>
 
 #include "core/config.h"
+#include "core/play_mode.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "game/game.h"
@@ -172,7 +173,7 @@ void OnTick(UObject player, float) {
 }  // namespace
 
 void InitGame() {
-    g_buzz = config::GetBool("hole_buzz", true);
+    g_buzz = config::GetBool("hole_buzz", true) && play_mode::MotionControls();
     game::AddTickListener(&OnTick);
     log::Info("hole: watching the hole you stand at (state and countdown in the log; hand ticks while it counts %s)",
               g_buzz ? "on" : "off");
